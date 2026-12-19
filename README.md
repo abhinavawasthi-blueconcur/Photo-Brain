@@ -1,98 +1,113 @@
-# Claude photo sorter
+# Image Photo Sorter
 
-Point Claude at your camera roll. It looks at every photo and video, sorts them into folders, finds your duplicates, and you watch it happen on a live dashboard on your own laptop.
+A frontend-only photo sorting demo that organizes selected images into folders with an animated interface.
 
-![The dashboard sorting a camera roll](docs/preview.gif)
+## Features
 
-<sub>The demo above uses drawn placeholder images, not real photos.</sub>
+- Choose one or multiple photos
+- Choose an entire image folder
+- Paste a public Google Drive image link
+- Sort photos into category folders
+- Detect likely duplicates from filenames
+- Estimate duplicate storage savings
+- Move photos between folders
+- Switch between light and dark themes
+- Run the demo without a backend
+- Keep original photos untouched
 
-- **Sorts photos and videos** into folders like Selfies, Food, Travel, Screenshots, Talking heads and Screen recordings. Use the standard folders or make your own.
-- **Finds duplicates**: identical copies, burst shots and re-saved screenshots go to a `_Review` folder, with a list of which copy was kept.
-- **Never touches your originals.** It only reads them and makes sorted copies. On a Mac the copies take no extra space.
-- **Runs on your computer.** Your photos are not uploaded anywhere.
+## Run the Demo
 
-## Start here (no coding needed)
+Because the demo uses browser File APIs, serve the project with a local web server.
 
-You need a Mac and a Claude plan. Windows and Linux work too, with a few less conveniences.
+### Windows, macOS, or Linux with Node.js
 
-**1. Install Claude Code** from [claude.com/claude-code](https://claude.com/claude-code). Then open the **Terminal** app (press `⌘ Space`, type *Terminal*, press Enter), type `claude` and press Enter.
-
-**2. Paste this to Claude:**
-
+```bash
+npx serve dashboard
 ```
-Set up and open https://github.com/kairothq/claude-photo-sorter
+
+Open:
+
+```text
+http://localhost:3000
 ```
 
-Claude downloads it, sets it up and opens the dashboard in your browser.
+### Python
 
-**3. In the dashboard:**
+```bash
+python -m http.server 8765 --directory dashboard
+```
 
-1. **Choose folder**: pick the folder with your photos (a Google Photos or Apple Photos export, or any folder).
-2. Pick where the sorted copies should go. The default is right next to your photos.
-3. Press **Start sorting**.
+Open:
 
-It shows how long it usually takes, then sorts on its own while you watch every photo fly into its folder. About 4 minutes for 1,000 photos.
+```text
+http://127.0.0.1:8765
+```
 
-<details>
-<summary>Don't have your photos on your computer yet?</summary>
+## Project Files
 
-- **Google Photos:** go to [takeout.google.com](https://takeout.google.com), select only Google Photos, download, and unzip everything into one folder.
-- **iPhone or Apple Photos:** in Photos on your Mac, select all, then File > Export > Export Unmodified Originals, into a new folder.
-</details>
+```text
+dashboard/
+  index.html
+  app.css
+  app.js
+  components.css
+  tokens.css
+```
 
-## Using it again
+## How It Works
 
-The dashboard lives at **http://127.0.0.1:8765** while it's running. To open it again later, either:
+1. Choose photos, an image folder, or a public Google Drive image link.
+2. Press **Sort photos**.
+3. Photos move into matching category folders.
+4. Duplicate filenames move to the **Duplicates** folder.
+5. The estimated duplicate size appears under **Space saved**.
 
-- double-click **Open Photo Sorter.command** in the `claude-photo-sorter` folder (it's in your home folder), or
-- tell Claude "open my photo sorter".
+Filename patterns used for duplicate detection include:
 
-Press **New sort** to sort a different folder, or send the copies somewhere else.
+```text
+copy
+photo-copy
+photo(2)
+photo (2)
+```
 
-## The dashboard
+## Controls
 
-| | |
+| Control | Purpose |
 |---|---|
-| **Sort with Claude** | Before sorting: asks for anything missing, then starts. After sorting: replays the animation (good for screen recording). Add `?d=20` to the address for a slower take. |
-| **New sort** | Pick a new photos folder and a new place for the copies. |
-| **Advanced** (in the setup card) | See the folders that will be made, remove any, or press **+** to add your own. Choose Claude or Jev. Try 200 photos first. |
-| **Click a folder** | Browse everything in it. Click a photo to see it full size, flip with the arrow keys, and **Move to** another folder if it's wrong. |
-| **Edit folders** | Rename folders and describe what goes in each. |
-| **Open sorted folder** | Opens the result in Finder. |
-| ☀ / ☾ | Light or dark. |
-
-Want a look without your own photos? Run `./start.sh --demo`.
-
-## How it works
-
-1. **Scan**: makes a small preview of every file and a fingerprint to spot copies. Your originals are only read.
-2. **Duplicates**: compares fingerprints, plus a pixel check for screenshots so similar app screens aren't mistaken for copies.
-3. **Labels**: runs Claude Code in the background (`claude -p`), four at a time, each looking at about 90 previews and picking a folder for each. This uses your Claude plan and needs no API key.
-4. **Folders**: copies each file into its folder, and duplicates into `_Review/duplicates`. Writes `sorted.csv` and `duplicates.csv`.
-
-### Claude or Jev?
-
-| | Claude (default) | Jev (Advanced, optional) |
-|---|---|---|
-| What | Claude Code reads contact sheets of 30 previews | [TypeSafe's](https://typesafe.ai) Jev 1.14 image model, one question per file |
-| Cost | Included in your Claude plan | Billed per file, about 980 tokens each. Shows an estimate and asks first |
-| Speed | About a minute per 1,000 files | About 75 seconds per 1,000 files |
-| Setup | Nothing | Put `JEV_KEY=your-key` in a `.env` file in this folder |
+| Choose folder | Select a folder containing images |
+| Choose photos | Select one or multiple image files |
+| Google Drive link | Load one public Google Drive image |
+| Sort photos | Start or replay the sorting animation |
+| Edit folders | Rename, add, or remove photo folders |
+| Duplicates | Browse detected duplicate images |
+| Move to | Move an open photo to another folder |
+| Sun or moon | Switch theme |
 
 ## Privacy
 
-- The dashboard only listens on `127.0.0.1`, so nothing else on your network can reach it.
-- Previews, labels and the file list stay in `dashboard/data/` and `work/`, which are never committed.
-- With Claude, the small previews are read by Claude Code the same way as anything else you share with it. With Jev, a 280px preview of each file goes to TypeSafe's API. Originals never leave your computer.
+This demo runs in the browser:
 
-## Running it by hand
+- Photos are not uploaded
+- Original photos are not moved
+- Original photos are not deleted
+- Public Google Drive images load directly in the browser
 
-```bash
-./setup.sh          # once: Python packages into .venv/
-./start.sh          # opens http://127.0.0.1:8765
-```
+## Limitations
 
-Every step is also a script in `scripts/` (`scan.py`, `dupes.py`, `label_claude.py`, `label_jev.py`, `apply.py`). Agents read `CLAUDE.md` (or `AGENTS.md`) for the full playbook. Needs Python 3.9+, and ffmpeg for video previews (`brew install ffmpeg`).
+- This is a frontend demo only.
+- It does not save sorted copies to disk.
+- Duplicate detection is filename-based.
+- It does not perform real image-content comparisons.
+- Private Google Drive links and Drive folders require Google Drive API integration.
+
+## Technologies
+
+- HTML
+- CSS
+- JavaScript
+- Browser File APIs
+- Google Drive public image links
 
 ## License
 
