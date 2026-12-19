@@ -91,17 +91,17 @@ Likely duplicates are also identified from filename patterns such as `copy`, `-c
 - Duplicate detection is based on filenames and can miss duplicates or flag unrelated files.
 - The demo handles images, not videos.
 - Google Takeout downloads must be extracted before choosing the photos. For Apple Photos, export the originals first; do not select the Photos Library package itself.
-- The Python workflow scripts in `scripts/`, along with `setup.sh` and `start.sh`, are separate from this browser-only demo and are not needed to run it.
 
 ## Project files
 
 ```text
+.gitignore
+LICENSE
+README.md
 dashboard/
   index.html       Dashboard page
   app.js           Browser interactions and demo behavior
   app.css          Dashboard styles
   components.css   Shared component styles
   tokens.css       Theme colors and design tokens
-scripts/           Separate Python workflow scripts
-categories.json    Category configuration for the Python workflow
 ```
