@@ -8,7 +8,12 @@ const REPLAY_MS = (+params.get("d") || 12) * 1000;
 const TOKENS_PER_FILE = 980;
 const $ = id => document.getElementById(id);
 const fmt = n => Math.round(n).toLocaleString("en-US");
-const size = b => b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : Math.round(b / 1e6) + " MB";
+const size = b => {
+  if (b >= 1e9) return (b / 1e9).toFixed(1) + " GB";
+  if (b >= 1e6) return (b / 1e6).toFixed(1) + " MB";
+  if (b >= 1e3) return Math.max(1, Math.round(b / 1e3)) + " KB";
+  return b ? b + " B" : "0 MB";
+};
 const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const roughly = s => s < 50 ? "under a minute" : s < 90 ? "about a minute" : `about ${Math.round(s / 60)} min`;
 const tilde = p => (p || "").replace(/^\/Users\/[^/]+/, "~");
@@ -61,35 +66,17 @@ $("theme").onclick = () => setTheme(document.documentElement.dataset.theme === "
 /* ---------- state ---------- */
 let S = {};                                 // server state
 let mode = "loading";                       // setup | running | done
-let cats = [], catBy = {}, items = [], byId = {}, dupeIds = new Set(), labels = {};
+let cats = [], catBy = {}, items = [], byId = {}, dupeIds = new Set(), labels = {}, localFiles = [];
 const pick = { source: null, dest: null, peek: null, advanced: false, labeler: "claude", sample: false, typing: null };
 let tiles = [], run = "idle", order = [], released = 0, landed = 0, t0 = 0;
 const queue = [], flown = new Set();
-const stats = { photos: 0, videos: 0, dupes: 0, saved: 0 };
-
-async function api(path, body) {
-  if (DEMO) { toast("This is the demo. Run ./start.sh to sort your own photos."); throw new Error("demo"); }
-  const r = await fetch(path, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : { cache: "no-store" });
-  const j = await r.json();
-  if (j && j.error) { toast(j.error); throw new Error(j.error); }
-  return j;
-}
-const getJSON = f => fetch(BASE + f, { cache: "no-store" }).then(r => r.ok ? r.json() : null).catch(() => null);
+const stats = { photos: 0, dupes: 0, saved: 0 };
 
 function setCats(c) {
   cats = c || [];
   catBy = Object.fromEntries(cats.map(x => [x.key, x]));
   catBy._dupes = { key: "_dupes", label: "Duplicates", emoji: "🗂️", kind: "review" };
   $("k-ftotal").textContent = cats.length;
-}
-async function loadLibrary(withLabels) {
-  const [inv, lab, dupes, src] = await Promise.all(["inventory.json", "labels.json", "dupes.json", "source.json"].map(getJSON));
-  dupeIds = new Set((dupes || []).flatMap(g => g.dupes));
-  labels = withLabels && lab ? lab : {};
-  items = (inv || []).map(r => ({ ...r, cat: labels[r.id], dupe: dupeIds.has(r.id),
-    mini: `${BASE}mini/${r.id}.jpg`, src: `${BASE}thumbs/${r.id}.jpg` }));
-  byId = Object.fromEntries(items.map(it => [it.id, it]));
-  return { inv, lab, src };
 }
 function miniImg(it) {  // small copy for the animation; falls back to the bigger preview for older scans
   const img = el("img", { src: it.mini, alt: "" });
@@ -109,7 +96,7 @@ function setHeader() {
   $("total").textContent = fmt(items.length);
   $("btnOpen").hidden = !(mode === "done" && S.sorted);
   $("btnNew").hidden = mode !== "done";
-  $("k-checked-s").textContent = items.length && mode !== "setup" ? size(items.reduce((s, r) => s + r.bytes, 0)) + " in total" : "photos & videos";
+  $("k-checked-s").textContent = items.length && mode !== "setup" ? size(items.reduce((s, r) => s + r.bytes, 0)) + " in total" : "photos";
   document.body.dataset.mode = mode;
 }
 
@@ -124,8 +111,8 @@ function card(c) {
 }
 function buildCards() {
   $("photos").replaceChildren(...cats.filter(c => c.kind === "photo").map(card));
-  $("videos").replaceChildren(...cats.filter(c => c.kind === "video").map(card), card(catBy._dupes));
-  Object.assign(stats, { photos: 0, videos: 0, dupes: 0, saved: 0 });
+  $("photos").append(card(catBy._dupes));
+  Object.assign(stats, { photos: 0, dupes: 0, saved: 0 });
   released = landed = 0;
   flown.clear();
 }
@@ -201,7 +188,7 @@ function land(it, c, live) {
     c.el.classList.add("hit"); clearTimeout(c.hitT); c.hitT = setTimeout(() => c.el.classList.remove("hit"), 260);
   }
   c.badge.textContent = fmt(c.landed.length); c.badge.classList.add("on");
-  if (it.dupe) { stats.dupes++; stats.saved += it.bytes; } else if (it.kind === "video") stats.videos++; else stats.photos++;
+  if (it.dupe) { stats.dupes++; stats.saved += it.bytes; } else stats.photos++;
   landed++;
   if (live && run === "replay" && landed === items.length) celebrate();
   if (live && run === "live" && finishing && landed >= items.length) celebrate();
@@ -230,7 +217,7 @@ function replay() {
   document.body.classList.remove("is-done");
   buildCards(); sphereFromItems();
   run = "replay"; t0 = performance.now(); released = 0;
-  setPill("busy", "Claude is looking at every photo & video");
+  setPill("busy", "Sorting every photo");
 }
 
 /* ---------- KPIs and the frame loop ---------- */
@@ -239,12 +226,10 @@ function updateStats() {
   const scanning = mode === "running" && S.job && S.job.phase === "scan";
   $("k-checked").textContent = fmt(scanning ? S.job.done : Math.max(released, mode === "running" ? S.files || 0 : 0));
   $("k-photos").textContent = fmt(stats.photos);
-  $("k-videos").textContent = fmt(stats.videos);
   $("k-folders").textContent = cats.filter(c => c.landed && c.landed.length).length;
   $("k-dupes").textContent = fmt(stats.dupes);
   $("k-saved").textContent = size(stats.saved);
   $("pcount").textContent = fmt(stats.photos);
-  $("vcount").textContent = fmt(stats.videos);
   $("bar").style.width = (mode === "running" ? overallProgress() * 100 : items.length ? landed / items.length * 100 : 0) + "%";
 }
 let last = performance.now();
@@ -297,7 +282,7 @@ function phaseEstimates(files, bytes, scan = true) {
     apply: 2 + files * 0.018,
   };
 }
-const NAMES = { scan: "Looking at every file", dupes: "Finding duplicates", label: "Claude is sorting your photos", apply: "Building your folders" };
+const NAMES = { scan: "Looking at every file", dupes: "Finding duplicates", label: "Sorting your photos", apply: "Building your folders" };
 function overallProgress() {
   const j = S.job || {}; if (!j.phases || !j.phases.length) return 0;
   const est = runEstimates(), total = j.phases.reduce((s, p) => s + est[p], 0) || 1;
@@ -336,6 +321,7 @@ function renderPanel() {
 function setupCard() {
   const box = el("div", { class: "setup mx-rise" });
   const mac = S.platform === "darwin";
+  const web = S.platform === "web";
   const pathBox = (key, placeholder) => {
     const input = el("input", { class: "field", placeholder, value: pick[key] || "" });
     const use = el("button", { class: "mx-btn small solid", onclick: () => choose(key, input.value.trim()) }, "Use");
@@ -349,9 +335,16 @@ function setupCard() {
   if (!pick.source) {
     box.append(el("div", { class: "q" }, el("span", { class: "n" }, "1"), el("div", {},
       el("h2", {}, "Choose your photos"),
-      el("p", {}, "A Google Photos or Apple Photos export, or any folder with photos and videos. Nothing in it gets moved or deleted."))));
-    if (mac && pick.typing !== "source") box.append(el("div", { class: "acts" },
-      el("button", { class: "mx-btn solid big-btn", onclick: () => pickFolder("source") }, icon("folder"), "Choose folder"), typeLink("source")));
+      el("p", {}, "A Google Photos or Apple Photos export, or any folder with images. Nothing in it gets moved or deleted."))));
+    if ((mac || web) && pick.typing !== "source") box.append(el("div", { class: "acts" },
+      el("button", { class: "mx-btn solid big-btn", onclick: () => pickFolder("source") }, icon("folder"), "Choose folder"),
+      web ? el("button", { class: "mx-btn big-btn", onclick: () => pickPhotos() }, icon("images"), "Choose photos") : typeLink("source")));
+    if (web) {
+      const driveInput = el("input", { class: "field", placeholder: "https://drive.google.com/file/d/...", "aria-label": "Google Drive image link" });
+      const useDrive = el("button", { class: "mx-btn small solid", onclick: () => addDriveImage(driveInput.value.trim()) }, "Use link");
+      driveInput.onkeydown = e => { if (e.key === "Enter") useDrive.click(); };
+      box.append(el("div", { class: "typed" }, driveInput, useDrive));
+    }
     else box.append(pathBox("source", "/Users/you/Pictures/Camera roll"));
     if (S.source && S.source !== pick.source) box.append(el("button", { class: "linkish recent", onclick: () => choose("source", S.source) }, `Last time: ${tilde(S.source)}`));
     return box;
@@ -359,7 +352,7 @@ function setupCard() {
   const pk = pick.peek;
   box.append(el("div", { class: "q done" }, el("span", { class: "n" }, icon("check")), el("div", {},
     el("h3", {}, "Photos"), el("div", { class: "picked", title: pick.source }, icon("folder"), el("span", {}, tilde(pick.source))),
-    pk ? el("p", { class: "meta" }, `${fmt(pk.photos)} photos · ${fmt(pk.videos)} videos · ${size(pk.bytes)}`) : el("p", { class: "meta" }, "Counting…")),
+    pk ? el("p", { class: "meta" }, `${fmt(pk.photos)} photos · ${size(pk.bytes)}`) : el("p", { class: "meta" }, "Counting…")),
     el("button", { class: "linkish", onclick: () => { pick.source = pick.peek = pick.dest = null; pick.typing = null; resetStageForSetup(); renderPanel(); } }, "Change")));
 
   // 2. where to save
@@ -368,7 +361,10 @@ function setupCard() {
       el("h2", {}, "Where should the sorted copies go?"),
       el("p", {}, "Your originals stay where they are. On a Mac the copies take no extra space."))));
     const sug = (pk && pk.suggested_dest) || pick.source + " (sorted)";
-    if (mac && pick.typing !== "dest") box.append(el("div", { class: "acts col" },
+    if (web) box.append(el("div", { class: "acts" },
+      el("button", { class: "mx-btn solid big-btn", onclick: () => choose("dest", "Browser download") }, icon("check"), "Keep in browser"),
+      el("p", { class: "meta" }, "Nothing will be moved or uploaded")));
+    else if (mac && pick.typing !== "dest") box.append(el("div", { class: "acts col" },
       el("button", { class: "mx-btn solid big-btn", onclick: () => choose("dest", sug) }, icon("check"), "Next to my photos"),
       el("p", { class: "meta mono", title: sug }, tilde(sug)),
       el("div", { class: "row" }, el("button", { class: "mx-btn small", onclick: () => pickFolder("dest") }, icon("folder"), "Choose another folder"), typeLink("dest"))));
@@ -380,8 +376,8 @@ function setupCard() {
     el("button", { class: "linkish", onclick: () => { pick.dest = null; pick.typing = null; renderPanel(); } }, "Change")));
 
   // 3. start
-  const files = pk ? (pick.sample ? Math.min(200, pk.photos + pk.videos) : pk.photos + pk.videos) : 0;
-  const bytes = pk ? pk.bytes * (files / Math.max(1, pk.photos + pk.videos)) : 0;
+  const files = pk ? (pick.sample ? Math.min(200, pk.photos) : pk.photos) : 0;
+  const bytes = pk ? pk.bytes * (files / Math.max(1, pk.photos)) : 0;
   const est = phaseEstimates(files, bytes, true), total = Object.values(est).reduce((a, b) => a + b, 0);
   box.append(el("div", { class: "start" },
     el("button", { class: "mx-btn solid big-btn wide", onclick: startSorting }, icon("play"), "Start sorting"),
@@ -421,39 +417,125 @@ function advancedBox(files) {
     el("span", {}, el("b", {}, title, extra || ""), el("small", {}, text)));
   return el("div", { class: "adv" },
     el("h4", {}, "Photo folders"), el("div", { class: "fchips" }, chips("photo"), adder("photo")),
-    el("h4", {}, "Video folders"), el("div", { class: "fchips" }, chips("video"), adder("video")),
-    el("p", { class: "meta" }, "The last folder of each kind catches everything that fits nowhere else."),
-    el("h4", {}, "Who looks at the photos"),
-    lab("claude", "Claude", "Uses your Claude plan. No key needed."),
-    lab("jev", "Jev by TypeSafe ", S.jev_key ? `Fast image model, billed per file: about ${fmt(files * TOKENS_PER_FILE)} tokens.` : "Needs JEV_KEY=your-key in a .env file in this folder.",
-      el("span", { class: "paid" }, "PAID")),
-    el("label", { class: "check-row" }, el("input", { type: "checkbox", checked: pick.sample, onchange: e => { pick.sample = e.target.checked; renderPanel(); } }), "Try 200 random files first"));
+    el("p", { class: "meta" }, "The last photo folder catches everything else."),
+    el("p", { class: "note" }, "Sorting runs privately in this browser. Files are not uploaded."));
 }
 
 async function saveCats(next) {
-  try { S = await api("/api/categories", { categories: next.map(({ key, kind, label, emoji, rule }) => ({ key, kind, label, emoji, rule })) }); }
-  catch (e) { return; }
-  setCats(S.categories); buildCards(); renderPanel();
+  cats = next.map(c => ({ ...c }));
+  catBy = Object.fromEntries(cats.map(x => [x.key, x]));
+  catBy._dupes = { key: "_dupes", label: "Duplicates", emoji: "🗂️", kind: "review" };
+  $("k-ftotal").textContent = cats.length;
+  try { localStorage.setItem("photo-sorter-categories", JSON.stringify(cats)); } catch (e) {}
+  buildCards();
+  renderPanel();
 }
 
 async function pickFolder(key) {
-  const prompt = key === "source" ? "Choose the folder with your photos" : "Choose where to save the sorted folders";
-  try {
-    const r = await api("/api/pick", { prompt });
-    if (r.path) await choose(key, r.path);
-  } catch (e) {}
+  if (key !== "source") {
+    await choose("dest", "Browser download");
+    return;
+  }
+  const input = $("filePicker");
+  input.multiple = true;
+  input.webkitdirectory = true;
+  input.removeAttribute("accept");
+  input.onchange = async () => {
+    input.onchange = null;
+    input.webkitdirectory = false;
+    input.accept = "image/*";
+    if (!input.files.length) return;
+    await choose("source", `${input.files.length} selected files`);
+  };
+  input.click();
+}
+
+function pickPhotos() {
+  const input = $("filePicker");
+  input.webkitdirectory = false;
+  input.accept = "image/*";
+  input.multiple = true;
+  input.onchange = async () => {
+    input.onchange = null;
+    if (!input.files.length) return;
+    await choose("source", `${input.files.length} selected photo${input.files.length === 1 ? "" : "s"}`);
+  };
+  input.click();
 }
 async function choose(key, path) {
   if (!path) return toast("Pick a folder first.");
   pick[key] = path; pick.typing = null;
   if (key === "source") {
-    pick.peek = null; pick.dest = null; renderPanel(); setHeader();
-    try { pick.peek = await api("/api/peek", { source: path }); pick.source = pick.peek.source; }
-    catch (e) { pick.source = null; renderPanel(); return; }
-    if (!pick.peek.photos && !pick.peek.videos) { toast("No photos or videos in that folder."); pick.source = null; }
-    else buildSphere(pick.peek.previews.map(u => () => el("img", { src: u, alt: "" })));
+    const files = [...$("filePicker").files];
+    if (!files.length) return;
+    const photos = files.filter(f => f.type.startsWith("image/"));
+    if (!photos.length) {
+      toast("No photos in that folder.");
+      pick.source = null;
+    } else {
+      localFiles = photos;
+      pick.source = path;
+      pick.dest = null;
+      pick.peek = {
+        source: path,
+        photos: photos.length,
+        bytes: photos.reduce((sum, f) => sum + f.size, 0),
+        previews: [],
+      };
+      buildLocalLibrary(photos);
+    }
   }
   renderPanel(); setHeader();
+}
+
+function getDriveImageId(link) {
+  try {
+    const url = new URL(link);
+    if (!/^(drive|docs)\.google\.com$/.test(url.hostname)) return null;
+    let match = url.pathname.match(/\/file\/d\/([^/]+)/);
+    if (match) return match[1];
+    return url.searchParams.get("id");
+  } catch (e) {
+    return null;
+  }
+}
+
+async function addDriveImage(link) {
+  const id = getDriveImageId(link);
+  if (!id) {
+    toast("Paste a public Google Drive image-file link.");
+    return;
+  }
+  if (link.includes("/folders/")) {
+    toast("A Drive folder link needs folder access through Google Drive.");
+    return;
+  }
+
+  const imageUrl = `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w1000`;
+  const img = new Image();
+  img.onload = () => {
+    pick.source = "Google Drive image";
+    pick.dest = null;
+    pick.peek = { source: pick.source, photos: 1, bytes: 0, previews: [imageUrl] };
+    items = [{
+      id: "drive-0",
+      name: "Google Drive image",
+      kind: "photo",
+      bytes: 0,
+      cat: guessCategory({ name: "Google Drive image" }),
+      dupe: false,
+      mini: imageUrl,
+      src: imageUrl,
+    }];
+    byId = Object.fromEntries(items.map(it => [it.id, it]));
+    dupeIds = new Set();
+    $("total").textContent = "1";
+    sphereFromItems();
+    setHeader();
+    renderPanel();
+  };
+  img.onerror = () => toast("This Drive image is private or cannot be opened. Make it public: Anyone with the link.");
+  img.src = imageUrl;
 }
 
 function resetStageForSetup() {
@@ -462,6 +544,42 @@ function resetStageForSetup() {
   document.body.classList.remove("is-done");
   run = "idle";
   buildCards();
+}
+
+function guessCategory(file) {
+  const name = file.name.toLowerCase();
+  const photoRules = [
+    ["Screenshot", ["screenshot", "screen shot"]],
+    ["Selfie", ["selfie"]],
+    ["Travel", ["travel", "trip", "vacation", "holiday"]],
+    ["Food", ["food", "meal", "restaurant", "lunch", "dinner"]],
+  ];
+  for (const [label, words] of photoRules) {
+    const cat = cats.find(c => c.label === label);
+    if (cat && words.some(word => name.includes(word))) return cat.key;
+  }
+  const matches = cats.filter(c => c.kind === "photo");
+  return matches[matches.length - 1]?.key || matches[0]?.key;
+}
+
+function buildLocalLibrary(files) {
+  items = files.map((file, i) => {
+    return {
+      id: `local-${i}`,
+      name: file.name,
+      kind: "photo",
+      bytes: file.size,
+      cat: guessCategory(file),
+      dupe: /(copy|\(\d+\)|-copy)/i.test(file.name),
+      mini: URL.createObjectURL(file),
+      src: URL.createObjectURL(file),
+    };
+  });
+  byId = Object.fromEntries(items.map(it => [it.id, it]));
+  dupeIds = new Set(items.filter(it => it.dupe).map(it => it.id));
+  $("total").textContent = fmt(items.length);
+  sphereFromItems();
+  setHeader();
 }
 
 /* Top-bar button: asks for whatever is missing, then starts. After sorting it replays. */
@@ -475,70 +593,57 @@ function sortWithClaude() {
 
 async function startSorting() {
   if (!pick.source || !pick.dest) return sortWithClaude();
-  const files = pick.peek ? pick.peek.photos + pick.peek.videos : 0;
-  if (pick.labeler === "jev") {
-    if (!S.jev_key) return toast("Add JEV_KEY=your-key to a .env file in this folder to use Jev.");
-    if (!await confirmPaid(Math.min(files, pick.sample ? 200 : files))) return;
-  }
-  if (pick.labeler === "claude" && S.claude_cli === false) return toast("Claude Code isn't installed on this computer. Install it, or pick Jev under Advanced.");
-  try {
-    S = await api("/api/sort", { source: pick.source, dest: pick.dest, labeler: pick.labeler, limit: pick.sample ? 200 : 0 });
-  } catch (e) { return; }
-  runInfo = { files: pick.sample ? Math.min(200, files) : files, bytes: pick.peek ? pick.peek.bytes * (pick.sample ? Math.min(1, 200 / Math.max(1, files)) : 1) : 0 };
-  beginRunning();
+  const files = pick.peek ? pick.peek.photos : items.length;
+  runInfo = { files, bytes: pick.peek ? pick.peek.bytes : items.reduce((sum, it) => sum + it.bytes, 0) };
+  mode = "running";
+  run = "live";
+  finishing = true;
+  document.body.classList.remove("is-done");
+  buildCards();
+  sphereFromItems();
+  S.job = {
+    running: true,
+    phase: "scan",
+    phases: ["scan", "dupes", "label", "apply"],
+    done: 0,
+    total: files,
+    started: Date.now() / 1000,
+    now: Date.now() / 1000,
+    log: [],
+  };
+  setPill("busy", "Looking at every file");
+  setHeader();
+  renderPanel();
+
+  let phaseIndex = 0;
+  const phases = [
+    ["scan", "Looking at every file"],
+    ["dupes", "Finding duplicates"],
+    ["label", "Sorting photos"],
+    ["apply", "Preparing folders"],
+  ];
+  const timer = setInterval(() => {
+    S.job.done = Math.min(files, S.job.done + Math.max(1, Math.ceil(files / 24)));
+    if (S.job.done >= files) {
+      phaseIndex++;
+      if (phaseIndex < phases.length) {
+        S.job.done = 0;
+        S.job.phase = phases[phaseIndex][0];
+        setPill("busy", phases[phaseIndex][1]);
+      } else {
+        clearInterval(timer);
+        S.job.running = false;
+        S.job.phase = "done";
+        S.job.done = files;
+        items.forEach(it => { if (!flown.has(it.id) && !queue.includes(it)) queue.push(it); });
+      }
+    }
+    renderPanel();
+  }, 180);
 }
 
-/* ---------- running: poll the server and animate as labels arrive ---------- */
-let monitor, lastLabelsAt = 0, libraryLoaded = false, dupesMarked = false, finishing = false;
-function beginRunning() {
-  mode = "running"; run = "live"; libraryLoaded = false; dupesMarked = false; finishing = false;
-  queue.length = 0;
-  document.body.classList.remove("is-done");
-  $("fly").replaceChildren();
-  setHeader(); renderPanel(); buildCards();
-  clearInterval(monitor);
-  monitor = setInterval(pollRun, 900);
-  pollRun();
-}
-async function pollRun() {
-  let s;
-  try { s = await fetch("/api/state", { cache: "no-store" }).then(r => r.json()); } catch (e) { return; }
-  S = s;
-  const j = S.job;
-  if (!runInfo.files) runInfo = { files: S.files || 0, bytes: S.bytes || 0 };
-  setPill("busy", NAMES[j.phase] || "Working");
-  // after the scan, swap the preview sphere for the real library
-  if (!libraryLoaded && j.phase && j.phase !== "scan") {
-    libraryLoaded = true;
-    await loadLibrary(false);
-    runInfo = { files: items.length, bytes: items.reduce((s, r) => s + r.bytes, 0) };
-    buildCards(); sphereFromItems(); setHeader();
-  }
-  if (libraryLoaded && !dupesMarked && ["label", "apply", "done"].includes(j.phase)) {
-    dupesMarked = true;
-    const d = await getJSON("dupes.json");
-    dupeIds = new Set((d || []).flatMap(g => g.dupes));
-    items.forEach(it => it.dupe = dupeIds.has(it.id));
-  }
-  if (libraryLoaded && ["label", "apply", "done"].includes(j.phase) && performance.now() - lastLabelsAt > 1200) {
-    lastLabelsAt = performance.now();
-    const live = await fetch("/api/labels", { cache: "no-store" }).then(r => r.json()).catch(() => ({}));
-    for (const [id, key] of Object.entries(live)) {
-      const it = byId[id];
-      if (it && !flown.has(it.id) && !queue.includes(it)) { it.cat = key; queue.push(it); }
-    }
-  }
-  renderPanel();
-  if (!j.running) {
-    clearInterval(monitor);
-    if (j.code !== 0) { setPill(null, "Stopped"); toast("Sorting stopped. See the details in the panel."); return; }
-    // final labels (with any hand moves), then let the rest fly in
-    const final = await getJSON("labels.json") || {};
-    items.forEach(it => { if (final[it.id]) it.cat = final[it.id]; if (!flown.has(it.id) && !queue.includes(it)) queue.push(it); });
-    finishing = true;
-    if (landed >= items.length) celebrate();
-  }
-}
+/* ---------- running: browser-only animation ---------- */
+let finishing = false;
 function runCard() {
   const j = S.job || {};
   const failed = !j.running && j.code && j.code !== 0;
@@ -569,36 +674,19 @@ function closeAll() { $("overlay").replaceChildren(); document.removeEventListen
 function overlay(...nodes) { closeAll(); $("overlay").append(...nodes); paintIcons($("overlay")); }
 addEventListener("keydown", e => { if (e.key === "Escape" && !document.querySelector(".lightbox")) closeAll(); });
 
-function confirmPaid(n) {
-  return new Promise(res => {
-    const done = v => { closeAll(); res(v); };
-    overlay(el("div", { class: "fb-scrim", onclick: e => e.target === e.currentTarget && done(false) },
-      el("div", { class: "fb-dialog pc", role: "dialog" },
-        el("div", { class: "fb-head" }, el("h2", {}, "Label with Jev"), el("button", { class: "mx-icon", onclick: () => done(false), "aria-label": "Close" }, icon("x"))),
-        el("div", { class: "pc-list" }, el("div", { class: "pc-choice" },
-          el("div", {}, el("b", {}, `${fmt(n)} files, about ${fmt(n * TOKENS_PER_FILE)} tokens`),
-            el("p", {}, "Sends a small 280px preview of each file to TypeSafe's Jev model, never the original. Check the per-token price on console.typesafe.ai.")),
-          el("button", { class: "mx-btn solid", onclick: () => done(true) }, "Spend tokens"))),
-        el("p", { class: "pc-note" }, "Already-labelled files are skipped, so you can stop and resume."))));
-  });
-}
-
 function openFolders() {
   const draft = cats.map(c => ({ ...c }));
   const list = el("div", { class: "folder-list" });
   const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24) || "folder";
   function row(c) {
-    const seg = el("div", { class: "mx-seg" }, ["photo", "video"].map(k => el("button", { "aria-pressed": c.kind === k, onclick: () => { c.kind = k; render(); } }, k === "photo" ? "Photos" : "Videos")));
     return el("div", { class: "folder-row" },
       el("input", { class: "emoji", value: c.emoji || "📁", "aria-label": "Emoji", oninput: e => c.emoji = e.target.value }),
       el("input", { value: c.label, placeholder: "Folder name", "aria-label": "Folder name", oninput: e => c.label = e.target.value }),
       el("input", { class: "rule", value: c.rule || "", placeholder: "What goes in here, in plain words", "aria-label": "Rule", oninput: e => c.rule = e.target.value }),
-      seg,
       el("button", { class: "mx-icon", "aria-label": `Delete ${c.label}`, onclick: () => { draft.splice(draft.indexOf(c), 1); render(); } }, icon("trash")));
   }
   function render() {
-    list.replaceChildren(el("h4", {}, "Photo folders"), ...draft.filter(c => c.kind === "photo").map(row),
-      el("h4", {}, "Video folders"), ...draft.filter(c => c.kind === "video").map(row));
+    list.replaceChildren(el("h4", {}, "Photo folders"), ...draft.filter(c => c.kind === "photo").map(row));
     paintIcons(list);
   }
   const add = kind => () => { draft.push({ key: "", kind, label: "", emoji: kind === "photo" ? "📁" : "🎬", rule: "" }); render(); };
@@ -617,10 +705,9 @@ function openFolders() {
     el("div", { class: "fb-dialog", role: "dialog", "aria-label": "Edit folders" },
       el("div", { class: "fb-head" }, el("h2", {}, "Folders"), el("button", { class: "mx-icon", onclick: closeAll, "aria-label": "Close" }, icon("x"))),
       el("div", { class: "fb-rows" }, list,
-        el("p", { class: "note" }, "The rule is what Claude reads, so describe each folder the way you'd explain it to a friend.")),
+        el("p", { class: "note" }, "Folder names are used to sort your files by name and file type.")),
       el("div", { class: "fb-foot" },
         el("button", { class: "mx-btn", onclick: add("photo") }, icon("plus"), "Photo folder"),
-        el("button", { class: "mx-btn", onclick: add("video") }, icon("plus"), "Video folder"),
         el("span", { class: "spacer" }),
         el("button", { class: "mx-btn ghost", onclick: closeAll }, "Cancel"),
         el("button", { class: "mx-btn solid", onclick: saveIt }, "Save folders")))));
@@ -633,8 +720,10 @@ function openFolder(c) {
   const more = () => {
     grid.querySelector(".more")?.remove();
     const from = shown;
-    all.slice(from, from + 120).forEach((it, k) => grid.append(el("button", { onclick: () => lightbox(all, from + k), "aria-label": it.name },
-      el("img", { src: it.src, alt: "", loading: "lazy" }), it.kind === "video" ? el("span", { class: "vid" }, "▶ " + (it.duration ? Math.round(it.duration) + "s" : "video")) : null)));
+    all.slice(from, from + 120).forEach((it, k) => {
+      grid.append(el("button", { onclick: () => lightbox(all, from + k), "aria-label": it.name },
+        el("img", { src: it.src, alt: "", loading: "lazy" })));
+    });
     shown += 120;
     if (shown < all.length) grid.append(el("button", { class: "mx-btn more", onclick: more }, `Show ${fmt(Math.min(120, all.length - shown))} more`));
   };
@@ -643,7 +732,6 @@ function openFolder(c) {
     el("div", { class: "fb-dialog wide", role: "dialog", "aria-label": c.label },
       el("div", { class: "fb-head" }, el("h2", {}, c.emoji || "📁", ` ${c.label}`, el("span", { class: "mx-count" }, fmt(all.length))),
         el("div", { class: "acts" },
-          S.sorted && !DEMO ? el("button", { class: "mx-btn small", onclick: () => api("/api/open", { folder: c.key === "_dupes" ? "_Review/duplicates" : c.label.replace(/&/g, "and").replace(/\//g, "-") }) }, icon("folder"), "Open in Finder") : null,
           el("button", { class: "mx-icon", onclick: closeAll, "aria-label": "Close" }, icon("x")))),
       all.length ? grid : el("p", { class: "mx-empty", style: "padding:22px" }, "Nothing in this folder yet."))));
 }
@@ -651,13 +739,12 @@ function openFolder(c) {
 let lbKeys = () => {};
 function lightbox(list, i) {
   const it = list[i];
-  const full = DEMO ? it.src : `/api/file/${it.id}`;
-  const media = it.kind === "video" && !DEMO ? el("video", { src: full, controls: true, autoplay: true, playsinline: true, poster: it.src }) : el("img", { src: full, alt: it.name });
-  const move = el("select", { class: "mx-select", "aria-label": "Move to folder", onchange: async e => {
+  const full = it.src;
+  const media = el("img", { src: full, alt: it.name });
+  const move = el("select", { class: "mx-select", "aria-label": "Move to folder", onchange: e => {
     const key = e.target.value;
-    try { await api("/api/move", { id: it.id, key }); } catch (err) { return; }
     it.cat = key; it.dupe = false; dupeIds.delete(it.id);
-    toast(`Moved to ${catBy[key].label}. It moves on disk the next time you sort.`);
+    toast(`Moved to ${catBy[key].label}.`);
     fillStatic(); showDone(false);
   } }, cats.filter(c => c.kind === it.kind).map(c => el("option", { value: c.key, selected: c.key === it.cat }, `${c.emoji || ""} ${c.label}`)));
   const box = el("div", { class: "lightbox", role: "dialog", "aria-label": it.name },
@@ -665,8 +752,7 @@ function lightbox(list, i) {
     el("div", { class: "bar" },
       el("b", {}, it.name), el("small", {}, `${size(it.bytes)}${it.taken ? " · " + new Date(it.taken * 1000).toLocaleDateString() : ""} · ${i + 1} of ${fmt(list.length)}`),
       el("span", { class: "spacer" }),
-      el("small", {}, "Move to"), move,
-      DEMO ? null : el("button", { class: "mx-btn small", onclick: () => api("/api/open", { id: it.id }) }, icon("reveal"), "Show original")),
+      el("small", {}, "Move to"), move),
     el("button", { class: "nav prev", "aria-label": "Previous", onclick: () => i > 0 && lightbox(list, i - 1) }, icon("left")),
     el("button", { class: "nav next", "aria-label": "Next", onclick: () => i < list.length - 1 && lightbox(list, i + 1) }, icon("right")),
     el("button", { class: "mx-icon close", "aria-label": "Close", onclick: () => { box.remove(); document.removeEventListener("keydown", lbKeys); } }, icon("x")));
@@ -693,39 +779,29 @@ function newSort() {
 }
 async function init() {
   paintIcons();
-  if (DEMO) {
-    const c = await getJSON("categories.json"); setCats(c);
-    await loadLibrary(true);
-    S = { source: "~/Pictures/Camera roll (demo)", platform: "demo" };
-  } else {
-    try { S = await api("/api/state"); } catch (e) { S = {}; }
-    setCats(S.categories);
-  }
+  let savedCats = null;
+  try { savedCats = JSON.parse(localStorage.getItem("photo-sorter-categories")); } catch (e) {}
+  if (savedCats) savedCats = savedCats.filter(c => c.kind === "photo");
+  const standard = [
+    { key: "selfies", kind: "photo", label: "Selfies", emoji: "🤳", rule: "Portrait photos of people taking themselves" },
+    { key: "family", kind: "photo", label: "Family", emoji: "👨‍👩‍👧", rule: "Family members and group gatherings" },
+    { key: "travel", kind: "photo", label: "Travel", emoji: "✈️", rule: "Trips, holidays and places" },
+    { key: "food", kind: "photo", label: "Food", emoji: "🍽️", rule: "Meals and restaurants" },
+    { key: "screenshots", kind: "photo", label: "Screenshots", emoji: "📱", rule: "Screenshots and screen images" },
+    { key: "photos-other", kind: "photo", label: "Other photos", emoji: "📷", rule: "Everything else" },
+  ];
+  setCats(savedCats || standard);
+  S = { source: null, platform: "web", job: { running: false, phase: null, phases: [], log: [] } };
   buildCards();
-  if (!DEMO && S.job && S.job.running && S.job.step === "sort") {
-    pick.source = S.source;
-    runInfo = { files: S.files, bytes: S.bytes };
-    beginRunning();
-  } else if (DEMO || (S.steps && S.steps.apply)) {
-    if (!DEMO) await loadLibrary(true);
-    mode = "done"; sphereFromItems(); fillStatic(); showDone(false);
-    pick.source = S.source;
-  } else {
-    mode = "setup"; setPill(null, "Choose your photos");
-  }
+  mode = "setup";
+  setPill(null, "Choose your photos");
   setHeader(); renderPanel();
   requestAnimationFrame(tick);
-  if (!DEMO && params.get("source") && mode !== "running") {  // ?source=...&dest=... fills both folders in, ready to press Start
-    if (mode === "done") newSort();
-    await choose("source", params.get("source"));
-    if (pick.source) await choose("dest", params.get("dest") || pick.source + " (sorted)");
-  }
-  if (params.has("auto") && mode === "done") setTimeout(replay, 1200);
 }
 $("go").onclick = sortWithClaude;
 $("btnNew").onclick = newSort;
 $("btnFolders").onclick = openFolders;
-$("btnOpen").onclick = () => api("/api/open", {}).catch(() => {});
+$("btnOpen").onclick = () => toast("Files stay in your selected folder.");
 addEventListener("keydown", e => {
   if (e.target.matches("input, textarea, select") || $("overlay").children.length) return;
   if (e.code === "Space" && mode === "done") { e.preventDefault(); replay(); }
