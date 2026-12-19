@@ -1,4 +1,4 @@
-# Image Photo Sorter
+# Photo Brain
 
 A frontend-only photo sorting demo that organizes selected images into folders with an animated interface.
 
@@ -12,6 +12,7 @@ A frontend-only photo sorting demo that organizes selected images into folders w
 - Estimate duplicate storage savings
 - Move photos between folders
 - Search photos by filename inside a folder
+- Search all photos across folders in a paginated popup
 - Mark favorite photos and filter to favorites
 - Sort folder previews by name or file size
 - Preview filenames when browsing photo thumbnails
@@ -86,6 +87,7 @@ photo (2)
 | Edit folders | Rename, add, or remove photo folders |
 | Duplicates | Browse detected duplicate images |
 | Search photos | Filter the current folder by filename |
+| Search all photos | Search filenames or folder names across the whole collection |
 | Favorite | Save a photo to the Favorites filter |
 | Folder sort | Order photos by name or largest file size |
 | Move to | Move an open photo to another folder |

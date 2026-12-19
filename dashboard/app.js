@@ -32,6 +32,7 @@ const el = (tag, attrs = {}, ...kids) => {
 /* lucide icons, inlined */
 const ICONS = {
   images: '<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>',
   play: '<polygon points="6 3 20 12 6 21 6 3"/>',
   pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/>',
   folder: '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
@@ -98,6 +99,10 @@ function setHeader() {
   $("total").textContent = fmt(items.length);
   $("btnOpen").hidden = !(mode === "done" && S.sorted);
   $("btnNew").hidden = mode !== "done";
+  const canSearch = items.length > 0 && (mode !== "setup" || !!pick.peek);
+  $("btnSearch").hidden = false;
+  $("btnSearch").disabled = !canSearch;
+  $("btnSearch").title = canSearch ? "Search all photos" : "Choose photos first to search";
   $("k-checked-s").textContent = items.length && mode !== "setup" ? size(items.reduce((s, r) => s + r.bytes, 0)) + " in total" : "photos";
   document.body.dataset.mode = mode;
 }
@@ -761,6 +766,54 @@ function openFolder(c) {
       all.length ? grid : el("p", { class: "mx-empty", style: "padding:22px" }, "Nothing in this folder yet."))));
 }
 
+function openSearch() {
+  const search = el("input", { class: "browse-search", type: "search", placeholder: "Search filenames or folders…", "aria-label": "Search all photos" });
+  const summary = el("small", { class: "browse-summary", role: "status" });
+  const grid = el("div", { class: "browse global-results" });
+  const pageCount = el("span", { class: "search-page-count", "aria-live": "polite" });
+  let page = 0, results = [];
+  const pageSize = 48;
+  const prev = el("button", { class: "mx-btn small", onclick: () => { page--; render(); } }, icon("left"), "Previous");
+  const next = el("button", { class: "mx-btn small", onclick: () => { page++; render(); } }, "Next", icon("right"));
+  function render() {
+    const query = search.value.trim().toLowerCase();
+    results = query ? items.filter(it => {
+      const folder = it.dupe ? "duplicates" : (catBy[it.cat]?.label || "");
+      return `${it.name} ${folder}`.toLowerCase().includes(query);
+    }).sort((a, b) => a.name.localeCompare(b.name)) : [];
+    const pages = Math.max(1, Math.ceil(results.length / pageSize));
+    page = Math.max(0, Math.min(page, pages - 1));
+    grid.replaceChildren();
+    const start = page * pageSize;
+    results.slice(start, start + pageSize).forEach((it, index) => {
+      const folder = it.dupe ? "Duplicates" : (catBy[it.cat]?.label || "Other photos");
+      grid.append(el("button", {
+        onclick: () => lightbox(results, start + index),
+        "aria-label": `${it.name}, ${folder}`,
+        title: `${it.name} · ${folder}`,
+      }, el("img", { src: it.src, alt: "", loading: "lazy" }),
+      el("span", { class: "browse-name" }, it.name),
+      el("span", { class: "search-category" }, folder)));
+    });
+    if (!query) grid.append(el("p", { class: "browse-empty" }, "Type a filename or folder name to search all your photos."));
+    else if (!results.length) grid.append(el("p", { class: "browse-empty" }, "No photos match that search."));
+    summary.textContent = query ? `${fmt(results.length)} result${results.length === 1 ? "" : "s"}` : "Search all folders";
+    pageCount.textContent = results.length ? `Page ${page + 1} of ${pages}` : "";
+    prev.disabled = !results.length || page === 0;
+    next.disabled = !results.length || page >= pages - 1;
+  }
+  search.oninput = () => { page = 0; render(); };
+  render();
+  overlay(el("div", { class: "fb-scrim", onclick: e => e.target === e.currentTarget && closeAll() },
+    el("div", { class: "fb-dialog wide global-search", role: "dialog", "aria-label": "Search all photos" },
+      el("div", { class: "fb-head" }, el("h2", {}, icon("search"), "Search all photos"),
+        el("button", { class: "mx-icon", onclick: closeAll, "aria-label": "Close" }, icon("x"))),
+      el("div", { class: "browse-tools" }, search, summary),
+      grid,
+      el("div", { class: "search-pagination" }, prev, pageCount, next))));
+  search.focus();
+}
+
 let lbKeys = () => {};
 function lightbox(list, i) {
   const it = list[i];
@@ -834,6 +887,7 @@ async function init() {
 $("go").onclick = sortWithClaude;
 $("btnNew").onclick = newSort;
 $("btnFolders").onclick = openFolders;
+$("btnSearch").onclick = openSearch;
 $("btnOpen").onclick = () => toast("Files stay in your selected folder.");
 addEventListener("keydown", e => {
   if (e.target.matches("input, textarea, select") || $("overlay").children.length) return;
