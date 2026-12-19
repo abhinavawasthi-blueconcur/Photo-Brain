@@ -38,6 +38,7 @@ const ICONS = {
   check: '<path d="M20 6 9 17l-5-5"/>',
   x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
   plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  star: '<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9L12 3Z"/>',
   trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>',
   left: '<path d="m15 18-6-6 6-6"/>', right: '<path d="m9 18 6-6-6-6"/>', down: '<path d="m6 9 6 6 6-6"/>',
   reveal: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
@@ -71,6 +72,7 @@ const pick = { source: null, dest: null, peek: null, advanced: false, labeler: "
 let tiles = [], run = "idle", order = [], released = 0, landed = 0, t0 = 0;
 const queue = [], flown = new Set();
 const stats = { photos: 0, dupes: 0, saved: 0 };
+const favoriteIds = new Set();
 
 function setCats(c) {
   cats = c || [];
@@ -514,6 +516,7 @@ async function addDriveImage(link) {
   const imageUrl = `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w1000`;
   const img = new Image();
   img.onload = () => {
+    favoriteIds.clear();
     pick.source = "Google Drive image";
     pick.dest = null;
     pick.peek = { source: pick.source, photos: 1, bytes: 0, previews: [imageUrl] };
@@ -563,6 +566,7 @@ function guessCategory(file) {
 }
 
 function buildLocalLibrary(files) {
+  favoriteIds.clear();
   items = files.map((file, i) => {
     return {
       id: `local-${i}`,
@@ -716,23 +720,44 @@ function openFolders() {
 function openFolder(c) {
   const all = items.filter(i => c.key === "_dupes" ? i.dupe : !i.dupe && i.cat === c.key);
   const grid = el("div", { class: "browse" });
+  const search = el("input", { class: "browse-search", type: "search", placeholder: "Find a photo by filename…", "aria-label": "Search photos in this folder" });
+  const sort = el("select", { class: "mx-select browse-select", "aria-label": "Sort photos" },
+    el("option", { value: "name" }, "Name A–Z"),
+    el("option", { value: "size" }, "Largest first"));
+  const filter = el("select", { class: "mx-select browse-select", "aria-label": "Filter photos" },
+    el("option", { value: "all" }, "All photos"),
+    el("option", { value: "favorites" }, "Favorites"));
+  const summary = el("small", { class: "browse-summary", role: "status" });
   let shown = 0;
-  const more = () => {
+  function showNext() {
     grid.querySelector(".more")?.remove();
+    const query = search.value.trim().toLowerCase();
+    const matches = all
+      .filter(it => it.name.toLowerCase().includes(query) && (filter.value !== "favorites" || favoriteIds.has(it.id)))
+      .sort((a, b) => sort.value === "size" ? b.bytes - a.bytes : a.name.localeCompare(b.name));
     const from = shown;
-    all.slice(from, from + 120).forEach((it, k) => {
-      grid.append(el("button", { onclick: () => lightbox(all, from + k), "aria-label": it.name },
-        el("img", { src: it.src, alt: "", loading: "lazy" })));
+    const batch = matches.slice(from, from + 120);
+    batch.forEach((it, k) => {
+      grid.append(el("button", { onclick: () => lightbox(matches, from + k), "aria-label": it.name, title: it.name },
+        el("img", { src: it.src, alt: "", loading: "lazy" }),
+        el("span", { class: "browse-name" }, it.name)));
     });
-    shown += 120;
-    if (shown < all.length) grid.append(el("button", { class: "mx-btn more", onclick: more }, `Show ${fmt(Math.min(120, all.length - shown))} more`));
-  };
-  more();
+    shown += batch.length;
+    summary.textContent = filter.value === "favorites" ? `${fmt(matches.length)} favorites` : query ? `${fmt(matches.length)} matching` : `${fmt(all.length)} photos`;
+    if (shown < matches.length) grid.append(el("button", { class: "mx-btn more", onclick: showNext }, `Show ${fmt(Math.min(120, matches.length - shown))} more`));
+    if (!matches.length) grid.append(el("p", { class: "browse-empty" }, filter.value === "favorites" ? "No favorites here yet. Open a photo and tap Favorite." : "No photos match that name."));
+  }
+  const refresh = () => { shown = 0; grid.replaceChildren(); showNext(); };
+  search.oninput = refresh;
+  sort.onchange = refresh;
+  filter.onchange = refresh;
+  showNext();
   overlay(el("div", { class: "fb-scrim", onclick: e => e.target === e.currentTarget && closeAll() },
     el("div", { class: "fb-dialog wide", role: "dialog", "aria-label": c.label },
       el("div", { class: "fb-head" }, el("h2", {}, c.emoji || "📁", ` ${c.label}`, el("span", { class: "mx-count" }, fmt(all.length))),
         el("div", { class: "acts" },
           el("button", { class: "mx-icon", onclick: closeAll, "aria-label": "Close" }, icon("x")))),
+      all.length ? el("div", { class: "browse-tools" }, search, sort, filter, summary) : null,
       all.length ? grid : el("p", { class: "mx-empty", style: "padding:22px" }, "Nothing in this folder yet."))));
 }
 
@@ -741,6 +766,14 @@ function lightbox(list, i) {
   const it = list[i];
   const full = it.src;
   const media = el("img", { src: full, alt: it.name });
+  const favoriteButton = el("button", { class: "mx-btn small favorite", "aria-pressed": favoriteIds.has(it.id), onclick: () => {
+    if (favoriteIds.has(it.id)) favoriteIds.delete(it.id);
+    else favoriteIds.add(it.id);
+    favoriteButton.setAttribute("aria-pressed", String(favoriteIds.has(it.id)));
+    favoriteButton.classList.toggle("is-favorite", favoriteIds.has(it.id));
+    favoriteButton.replaceChildren(icon("star"), favoriteIds.has(it.id) ? "Favorited" : "Favorite");
+  } }, icon("star"), favoriteIds.has(it.id) ? "Favorited" : "Favorite");
+  favoriteButton.classList.toggle("is-favorite", favoriteIds.has(it.id));
   const move = el("select", { class: "mx-select", "aria-label": "Move to folder", onchange: e => {
     const key = e.target.value;
     it.cat = key; it.dupe = false; dupeIds.delete(it.id);
@@ -752,7 +785,7 @@ function lightbox(list, i) {
     el("div", { class: "bar" },
       el("b", {}, it.name), el("small", {}, `${size(it.bytes)}${it.taken ? " · " + new Date(it.taken * 1000).toLocaleDateString() : ""} · ${i + 1} of ${fmt(list.length)}`),
       el("span", { class: "spacer" }),
-      el("small", {}, "Move to"), move),
+      favoriteButton, el("small", {}, "Move to"), move),
     el("button", { class: "nav prev", "aria-label": "Previous", onclick: () => i > 0 && lightbox(list, i - 1) }, icon("left")),
     el("button", { class: "nav next", "aria-label": "Next", onclick: () => i < list.length - 1 && lightbox(list, i + 1) }, icon("right")),
     el("button", { class: "mx-icon close", "aria-label": "Close", onclick: () => { box.remove(); document.removeEventListener("keydown", lbKeys); } }, icon("x")));

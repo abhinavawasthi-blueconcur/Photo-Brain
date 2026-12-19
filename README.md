@@ -11,6 +11,10 @@ A frontend-only photo sorting demo that organizes selected images into folders w
 - Detect likely duplicates from filenames
 - Estimate duplicate storage savings
 - Move photos between folders
+- Search photos by filename inside a folder
+- Mark favorite photos and filter to favorites
+- Sort folder previews by name or file size
+- Preview filenames when browsing photo thumbnails
 - Switch between light and dark themes
 - Run the demo without a backend
 - Keep original photos untouched
@@ -81,6 +85,9 @@ photo (2)
 | Sort photos | Start or replay the sorting animation |
 | Edit folders | Rename, add, or remove photo folders |
 | Duplicates | Browse detected duplicate images |
+| Search photos | Filter the current folder by filename |
+| Favorite | Save a photo to the Favorites filter |
+| Folder sort | Order photos by name or largest file size |
 | Move to | Move an open photo to another folder |
 | Sun or moon | Switch theme |
 
