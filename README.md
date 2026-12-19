@@ -109,6 +109,3 @@ This demo runs in the browser:
 - Browser File APIs
 - Google Drive public image links
 
-## License
-
-MIT
